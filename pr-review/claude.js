@@ -1,11 +1,14 @@
-const MODEL = "claude-sonnet-4-6";
+const MODEL = "claude-sonnet-5-5";
 const LARGE_DIFF_THRESHOLD = 300;
 
 const REVIEW_TOOL = {
   name: "submit_review",
   description: "Submit the structured PR review result",
+  // Sonnet 5.5 rejects forced tool_choice; strict keeps the input on-schema.
+  strict: true,
   input_schema: {
     type: "object",
+    additionalProperties: false,
     properties: {
       severity: {
         type: "string",
@@ -29,9 +32,7 @@ const REVIEW_TOOL = {
       },
       score: {
         type: "integer",
-        minimum: 0,
-        maximum: 100,
-        description: "Overall PR quality score per rubric",
+        description: "Overall PR quality score per rubric, 0-100",
       },
       summary: {
         type: "string",
@@ -80,7 +81,8 @@ async function callClaude(prompt, maxTokens = 256) {
     body: JSON.stringify({
       model: MODEL,
       max_tokens: maxTokens,
-      temperature: 0,
+      output_config: { effort: "low" },
+      thinking: { type: "between_tools" },
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -92,7 +94,7 @@ async function callClaude(prompt, maxTokens = 256) {
   }
 
   const data = await res.json();
-  return data.content?.[0]?.text || "";
+  return data.content?.find((b) => b.type === "text")?.text || "";
 }
 
 async function callClaudeReview(prompt) {
@@ -106,9 +108,10 @@ async function callClaudeReview(prompt) {
     body: JSON.stringify({
       model: MODEL,
       max_tokens: 2048,
-      temperature: 0,
+      output_config: { effort: "medium" },
+      thinking: { type: "between_tools" },
       tools: [REVIEW_TOOL],
-      tool_choice: { type: "tool", name: "submit_review" },
+      tool_choice: { type: "auto" },
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -161,9 +164,13 @@ const PONYTAIL_GUIDANCE = `Over-engineering check (ponytail):
 - Do NOT demand new abstractions, layers, or "robustness" the PR did not ask for. Reward deletion and simplicity.
 - Report these under code_issues, prefixed "over-engineering:". Severity low unless it adds real risk.`;
 
+const SUBMIT_INSTRUCTION = `Submit your review by calling the submit_review tool exactly once. Do not reply with plain text.`;
+
 function buildReviewPrompt(diffOrSummary, ticket) {
   if (!ticket) {
-    return `You are a senior code reviewer. Review the following PR diff for code quality only. No Jira ticket — set business_alignment to "skipped".
+    return `${SUBMIT_INSTRUCTION}
+
+You are a senior code reviewer. Review the following PR diff for code quality only. No Jira ticket — set business_alignment to "skipped".
 
 ${REVIEWER_GUIDANCE}
 
@@ -177,7 +184,9 @@ ${SCORING_RUBRIC}
 ${diffOrSummary}`;
   }
 
-  return `You are a senior code reviewer. Review the following PR diff against the Jira ticket requirements.
+  return `${SUBMIT_INSTRUCTION}
+
+You are a senior code reviewer. Review the following PR diff against the Jira ticket requirements.
 
 ${REVIEWER_GUIDANCE}
 
