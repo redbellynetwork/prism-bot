@@ -107,7 +107,7 @@ async function callClaudeReview(prompt) {
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: 2048,
+      max_tokens: 4096,
       output_config: { effort: "medium" },
       thinking: { type: "between_tools" },
       tools: [REVIEW_TOOL],
@@ -123,6 +123,10 @@ async function callClaudeReview(prompt) {
   }
 
   const data = await res.json();
+  if (data.stop_reason === "max_tokens") {
+    console.error("Claude review hit max_tokens; refusing a truncated result.");
+    process.exit(1);
+  }
   const toolUse = data.content?.find((b) => b.type === "tool_use");
   if (!toolUse?.input) {
     console.error("Claude returned no tool use result:\n", JSON.stringify(data));
